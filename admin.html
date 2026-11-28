@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản lý key Music</title>
+<style>
+body{font:16px system-ui;background:#f0f4f2;color:#17322a;margin:0}
+main{max-width:960px;margin:auto;padding:32px 18px}
+section{background:white;padding:20px;margin:16px 0;border-radius:12px}
+form,.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,button{font:inherit;padding:8px;border:1px solid #92a99c;border-radius:6px}
+button{background:#176346;color:white;cursor:pointer}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px;border-bottom:1px solid #dae4dd}
+.scroll{overflow:auto} #newKey{width:min(92%,440px)}
+</style>
+<main>
+<h1>Quản lý key Music</h1>
+<section><form id="login">
+<label>Mã quản trị <input id="token" type="password" required></label>
+<button>Đăng nhập / Làm mới</button>
+</form></section>
+<p id="status" role="status"></p>
+<div id="dashboard" hidden>
+<section>
+<form id="create">
+<label>Tên khách hàng <input id="label" maxlength="120" required></label>
+<label>Số ngày <input id="days" type="number" min="1" max="3650" value="30" required></label>
+<button>Tạo key</button>
+</form>
+<p id="delivery" hidden><label>Key mới <input id="newKey" readonly></label>
+<button id="copy" type="button">Sao chép</button></p>
+</section>
+<section class="scroll"><table>
+<thead><tr><th>Khách hàng</th><th>Hết hạn</th><th>Trạng thái</th><th>Máy</th><th>Thao tác</th></tr></thead>
+<tbody id="licenses"></tbody>
+</table></section>
+</div>
+</main>
+<script>
+const get = id => document.getElementById(id);
+let token = "";
+async function request(data) {
+  const options = {headers: {Authorization: "Bearer " + token}};
+  if (data) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch("/api/admin/licenses", options);
+  const result = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) get("dashboard").hidden = true;
+    throw new Error(result.error);
+  }
+  return result;
+}
+async function refresh() {
+  const rows = await request();
+  get("licenses").replaceChildren();
+  for (const entry of rows) {
+    const row = get("licenses").insertRow();
+    const fields = [entry.label, new Date(entry.expires * 1000).toLocaleString("vi-VN"),
+      !entry.enabled ? "Đã khóa" : entry.expires * 1000 <= Date.now() ? "Hết hạn" : "Còn hiệu lực",
+      entry.bound ? "Đã gắn" : "Chưa gắn"];
+    for (const value of fields) row.insertCell().textContent = value;
+    const actions = row.insertCell();
+    const buttons = [["extend", "Gia hạn"], entry.enabled ? ["lock", "Khóa"] : ["unlock", "Mở khóa"],
+      ["reset", "Đổi máy"]];
+    for (const [action, caption] of buttons) {
+      const button = document.createElement("button");
+      button.textContent = caption;
+      button.style.margin = "2px";
+      button.disabled = action === "reset" && !entry.bound;
+      button.onclick = () => update(action, entry.id, button);
+      actions.append(button);
+    }
+  }
+  get("dashboard").hidden = false;
+}
+async function update(action, id, button) {
+  const data = {action, id};
+  if (action === "extend") {
+    const value = prompt("Nhập số ngày gia hạn", "30");
+    if (value === null) return;
+    data.days = Number(value);
+  }
+  if (action === "reset" && !confirm("Gỡ máy hiện tại? Key sẽ gắn với máy gửi yêu cầu kích hoạt hợp lệ tiếp theo.")) return;
+  button.disabled = true;
+  try {
+    await request(data);
+    await refresh();
+    get("status").textContent = "Đã cập nhật.";
+  } catch (error) {
+    get("status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+get("login").onsubmit = async event => {
+  event.preventDefault();
+  token = get("token").value;
+  get("token").value = "";
+  try {
+    await refresh();
+    get("status").textContent = "";
+  } catch (error) {
+    get("status").textContent = error.message;
+  }
+};
+get("create").onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const result = await request({action:"create", label:get("label").value, days:get("days").valueAsNumber});
+    get("newKey").value = result.key;
+    get("delivery").hidden = false;
+    get("status").textContent = "Hãy sao chép key mới để gửi cho khách hàng.";
+    await refresh();
+  } catch (error) {
+    get("status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+get("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(get("newKey").value);
+    get("status").textContent = "Đã sao chép key.";
+  } catch {
+    get("newKey").select();
+    get("status").textContent = "Bấm Ctrl+C để sao chép key.";
+  }
+};
+</script>
+</html>
